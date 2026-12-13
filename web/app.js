@@ -13,7 +13,7 @@ const voxDefaults={transpose:0,formant:0,vibrato:.14,vibrato_rate:5.2,glide:0,ac
 const voxControls=[['transpose','Transpose',-12,12,1,' st'],['formant','Formant / vocal color',-5,5,.1,''],['vibrato','Vibrato depth',0,.7,.01,' st'],['vibrato_rate','Vibrato rate',3,9,.1,' Hz'],['glide','Note glide',0,.2,.005,' s'],['accent_gain','Accent strength',1,2.5,.05,'×'],['tone','Dark ↔ bright',-1,1,.05,''],['grit','Grit',0,1,.05,''],['delay','Eighth-note delay',0,.5,.025,'']];
 const clone=x=>JSON.parse(JSON.stringify(x));
 function status(message,error=false){$('status').textContent=message;$('status').classList.toggle('error',error);}
-async function api(path,body){const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed.');return data;}
+async function api(path,body){const r=await fetch(path,{method:body===undefined?'GET':'POST',headers:body===undefined?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});const data=await r.json();if(!r.ok)throw Object.assign(Error(data.error||'Request failed.'),{status:r.status});return data;}
 function changed(){try{localStorage.setItem('cantabile-project-v1',JSON.stringify(project));}catch{status('Autosave is unavailable. Use Save project to keep your work.',true);}if(!$('result').hidden)$('render-info').textContent='Score changed · the player contains the previous render.';}
 function download(data,name,type){const url=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
 function safeName(){return (project.title.replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'')||'cantabile').toLowerCase();}
@@ -77,12 +77,19 @@ async function render(solo=false,override=null,kind='score'){
  renderSnapshot=JSON.stringify(project);const result=await api('/api/render',snapshot);job=result.id;
  $('render').disabled=true;$('audition').disabled=true;$('cancel').hidden=false;$('progress').hidden=false;$('progress').value=0;status('Preparing the performance…');poll();
 }
-async function poll(){
+async function poll(retryDelay=800){
  if(!job)return;
  try{const data=await api('/api/jobs/'+job);status(data.message,data.state==='error');$('progress').value=data.progress;
   if(data.state==='running'){setTimeout(poll,800);return;}
   if(data.state==='complete'){const r=data.result;$('result').hidden=false;$('player').src=`/renders/${r.id}/mix.wav`;$('downloads').innerHTML=`<a download="${safeName()}.wav" href="/renders/${r.id}/mix.wav">↓ Full mix · WAV</a>`+r.stems.map(s=>`<a download="${esc(s)}.wav" href="/renders/${r.id}/${s}.wav">${esc(s)} stem</a>`).join('');$('render-info').textContent=renderKind==='baseline'?'Neutral baseline audition · your adjusted score is unchanged.':renderSnapshot===JSON.stringify(project)?`${r.duration.toFixed(1)} seconds · rendered in ${r.elapsed}s · 44.1 kHz / 24-bit WAV`:'Score changed during rendering · this performance uses the earlier score.';}
- }catch(e){status('Cannot check render: '+e.message,true);}
+ }catch(e){
+  if(e.status!==404){
+   status('Waiting to reconnect to the render: '+e.message,true);
+   setTimeout(()=>poll(Math.min(retryDelay*2,5000)),retryDelay);
+   return;
+  }
+  status('Render is no longer available on the local server.',true);
+ }
  job=null;$('render').disabled=false;$('audition').disabled=false;$('cancel').hidden=true;$('progress').hidden=true;
 }
 $('render').onclick=handle(()=>render());$('audition').onclick=handle(()=>render(true));$('cancel').onclick=handle(()=>api('/api/cancel',{id:job}));

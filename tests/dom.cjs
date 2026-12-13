@@ -71,8 +71,21 @@ function waitForServer(server){
   assert.equal($('bank-cards').children.length,20);
   change('bank-filter','female');assert.equal($('bank-cards').children.length,9);
   change('voice','vs-f5');assert($('bank-technique'));assert.equal($('vox-formant').disabled,true);
+  const realFetch=w.fetch;
+  let failedJobUrl=null,retried=false;
+  w.fetch=async(url,options)=>{
+   if(url.startsWith('/api/jobs/')){
+    if(failedJobUrl===null){failedJobUrl=url;throw Error('Temporary network failure');}
+    assert.equal(url,failedJobUrl);
+    assert.equal($('cancel').hidden,false);
+    retried=true;
+   }
+   return realFetch(url,options);
+  };
   $('baseline-create').click();
-  for(let i=0;i<200&&(!savedTrack().baseline||$('render').disabled);i++)await pause(20);
+  for(let i=0;i<1000&&(!retried||$('render').disabled);i++)await pause(20);
+  assert.equal(retried,true);
+  w.fetch=realFetch;
   assert.equal(savedTrack().baseline.voice,'vs-f5');assert.equal(savedTrack().notes.length,5);
   $('vox-grit').value='.4';$('vox-grit').dispatchEvent(new w.Event('input'));
   assert.equal(savedTrack().baseline.vox.grit,0);assert.equal(savedTrack().vox.grit,.4);
